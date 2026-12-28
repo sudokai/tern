@@ -442,6 +442,9 @@ impl App {
 			} else {
 				self.transcript.clear();
 			}
+			if self.session.id.as_ref() != Some(&id) {
+				self.transcript.session.cost = None;
+			}
 			self.transcript.push(Entry::Welcome);
 			let (servers, dirs) = self.extras(&place.add_dirs);
 			let request = acp::LoadSessionRequest::new(id.clone(), place.cwd)
@@ -661,6 +664,7 @@ impl App {
 			self.transcript.forget_observed();
 		}
 		if let Some(old) = self.session.id.take_if(|old| *old != id) {
+			self.prompts.claude = super::ClaudeCycle::default();
 			self.close_session(old);
 			self.status.clear(ui);
 		}
@@ -716,6 +720,7 @@ impl App {
 					text,
 					attachments: Vec::new(),
 					delivery: Delivery::Interrupt,
+					held: false,
 				});
 			}
 		}
