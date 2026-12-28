@@ -2200,17 +2200,13 @@ fn an_antigravity_mode_confirmed_while_another_chat_opens_is_kept() {
 		chat.chat.app.reopen(acp::SessionId::new("b"));
 		let load = chat.next();
 		chat.respond(&mode, Ok(json!({})));
-		if loads {
-			chat.respond(&load, Ok(json!({})));
-		} else {
-			chat.respond(&load, Err(refusal()));
+		chat.respond(&load, if loads { Ok(json!({})) } else { Err(refusal()) });
+		assert_eq!(Agy::resume(state, "a").settings(1), ["mode=auto"]);
+		if !loads {
 			// Back on `a`, still in `auto`: Alt+M goes on from there.
-			assert_eq!(Agy::resume(state, "a").settings(1), ["mode=auto"]);
 			chat.chat.app.cycle_mode();
 			assert_eq!(chat.settings(1), ["mode=plan"]);
-			continue;
 		}
-		assert_eq!(Agy::resume(state, "a").settings(1), ["mode=auto"]);
 	}
 }
 
@@ -2223,6 +2219,19 @@ fn a_confirmed_antigravity_mode_is_saved_while_the_model_is_unanswered() {
 	chat.next();
 	chat.command("mode", "auto");
 	assert_eq!(Agy::resume(state, "a").settings(1), ["mode=auto"]);
+}
+
+#[test]
+fn a_rewind_keeps_a_thought_level_still_waiting_for_its_model() {
+	let state = tempfile::tempdir().expect("state");
+	let mut chat = Agy::new(state.path(), "a");
+	chat.prompt();
+	let model = crate::overlay::ModelChoice::Config("model".into(), "m2".into());
+	chat.chat.app.switch_model(model, Some("low".into()));
+	chat.next();
+	chat.edit_prompt(0);
+	chat.open("a2");
+	assert_eq!(chat.settings(2), ["model=m2", "thought_level=low"]);
 }
 
 #[test]

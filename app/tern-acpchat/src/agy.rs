@@ -56,16 +56,17 @@ pub(crate) struct ChatSettings {
 /// Session `session`'s settings in `state_dir`; none when nothing was saved or
 /// what was saved can't be read.
 pub(crate) fn chat_settings(state_dir: &Path, session: &str) -> ChatSettings {
-	chat_file(state_dir, session)
-		.and_then(|path| {
-			let text = read_saved(&path)?;
-			serde_json::from_str(&text)
-				.inspect_err(|err| {
-					tracing::warn!(path = %path.display(), %err, "parsing saved Antigravity settings failed");
-				})
-				.ok()
+	let Some(path) = chat_file(state_dir, session) else {
+		return ChatSettings::default();
+	};
+	std::fs::read(&path)
+		.and_then(|bytes| serde_json::from_slice(&bytes).map_err(io::Error::from))
+		.unwrap_or_else(|err| {
+			if err.kind() != io::ErrorKind::NotFound {
+				tracing::warn!(path = %path.display(), %err, "reading saved Antigravity settings failed");
+			}
+			ChatSettings::default()
 		})
-		.unwrap_or_default()
 }
 
 /// Saves `settings` for [`chat_settings`].
@@ -88,19 +89,6 @@ fn chat_file(state_dir: &Path, session: &str) -> Option<PathBuf> {
 			.bytes()
 			.all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
 	plain.then(|| state_dir.join("agy").join(format!("{session}.json")))
-}
-
-/// The text saved at `path`; `None` when there is none or it can't be read.
-fn read_saved(path: &Path) -> Option<String> {
-	match std::fs::read_to_string(path) {
-		Ok(text) => Some(text),
-		Err(err) => {
-			if err.kind() != io::ErrorKind::NotFound {
-				tracing::warn!(path = %path.display(), %err, "reading saved Antigravity settings failed");
-			}
-			None
-		},
-	}
 }
 
 /// One batch of new records and the child's current state (`Pending` if
