@@ -23,7 +23,7 @@ use super::{
 	prompts::{
 		Gate, Lane, decoded_len, enqueue, limit_images, preempted_end, run_status, settled_of, taken,
 	},
-	render::{legacy_current, placeholder},
+	render::{active_effort, legacy_current, placeholder},
 	requests::{Cancel, Pending, Scope, Sheet, withdrawn_error},
 	session::{
 		Opened, config_pick, legacy_find, list_request, mcp_for, merge_meta, place_of, saved_model,
@@ -1299,7 +1299,7 @@ impl Chat {
 			child:       None,
 			now:         10_000,
 			model:       "Model",
-			effort:      self.app.active_effort(&config),
+			effort:      active_effort(&config),
 			mode:        None,
 			context:     None,
 			cost:        None,
@@ -2109,27 +2109,22 @@ fn each_antigravity_chat_gets_its_own_settings_back() {
 	let state = state.path();
 	customized_agy_chat(state);
 	let mut b = Agy::new(state, "b");
-	assert_eq!(b.settings(1), ["mode=plan"], "a new chat starts in the picked mode");
-	b.chat.app.open_mode();
-	b.chat.activate("layer.modes", "default");
-	b.settings(1);
+	// A new chat takes nothing from the others: the prompt goes straight out.
+	b.prompt();
 	// Alt+M: the next mode.
 	b.chat.app.cycle_mode();
 	assert_eq!(b.settings(1), ["mode=auto"]);
+	let mut c = Agy::new(state, "c");
+	c.prompt();
+	// A pick from the settings list counts too.
+	c.chat.app.local(&mut c.chat.ui, "config", "");
+	c.chat.activate("layer.config", "mode");
+	c.chat.activate("layer.modes", "plan");
+	c.settings(1);
 
 	assert_eq!(Agy::resume(state, "a").settings(3), ["model=m2", "mode=plan", "thought_level=low"]);
 	assert_eq!(Agy::resume(state, "b").settings(1), ["mode=auto"]);
-	// Resuming `a` picked nothing, and `--mode` is for its own chat.
-	let mut flagged = Agy::launch(state, "c", |launch| launch.mode = Some("plan".to_owned()));
-	assert_eq!(flagged.settings(1), ["mode=plan"]);
-	let mut d = Agy::new(state, "d");
-	assert_eq!(d.settings(1), ["mode=auto"]);
-	// A pick from the settings list counts too.
-	d.chat.app.local(&mut d.chat.ui, "config", "");
-	d.chat.activate("layer.config", "mode");
-	d.chat.activate("layer.modes", "plan");
-	d.settings(1);
-	assert_eq!(Agy::new(state, "e").settings(1), ["mode=plan"]);
+	assert_eq!(Agy::resume(state, "c").settings(1), ["mode=plan"]);
 }
 
 #[test]
@@ -2146,25 +2141,15 @@ fn a_model_given_at_launch_wins_over_the_resumed_chats() {
 #[test]
 fn a_rewound_antigravity_chat_keeps_its_settings() {
 	let state = tempfile::tempdir().expect("state");
-	let state = state.path();
-	let mut untouched = Agy::new(state, "a");
-	untouched.prompt();
-	let mut chat = Agy::new(state, "b");
+	let mut chat = Agy::new(state.path(), "a");
 	chat.command("model", "m2");
 	chat.command("mode", "plan");
 	chat.prompt();
-	let mut other = Agy::new(state, "c");
-	other.settings(1);
-	other.command("mode", "auto");
 
 	// Nothing comes before the first prompt, so editing it opens a new session.
 	chat.edit_prompt(0);
-	chat.open("b2");
+	chat.open("a2");
 	assert_eq!(chat.settings(2), ["model=m2", "mode=plan"]);
-	// A chat that stayed on the default mode doesn't take a later pick.
-	untouched.edit_prompt(0);
-	untouched.open("a2");
-	untouched.prompt();
 }
 
 #[test]
@@ -2182,9 +2167,6 @@ fn a_rewind_antigravity_refuses_to_cut_keeps_the_chats_settings() {
 	);
 	chat.respond(&prompt, Ok(json!({"stopReason": "end_turn"})));
 	chat.prompt();
-	let mut other = Agy::new(state, "b");
-	other.settings(1);
-	other.command("mode", "auto");
 
 	chat.edit_prompt(1);
 	let fork = chat.next();
@@ -2199,9 +2181,7 @@ fn a_forked_antigravity_chat_starts_with_its_sources_settings() {
 	let state = tempfile::tempdir().expect("state");
 	let state = state.path();
 	Agy::new(state, "a").command("mode", "plan");
-	Agy::new(state, "b").command("mode", "auto");
-	let mut chat = Agy::new(state, "c");
-	chat.settings(1);
+	let mut chat = Agy::new(state, "b");
 	chat.chat.app.fork_session(acp::SessionId::new("a"), None);
 	// `session/fork`, then the load of the copy.
 	chat.open("f");
@@ -2351,8 +2331,6 @@ fn settings_antigravity_changes_itself_are_restored() {
 		}]}),
 	);
 	assert_eq!(Agy::resume(state.path(), "a").settings(2), ["thought_level=low", "mode=plan"]);
-	// The user picked nothing, so new chats stay on the default mode.
-	Agy::new(state.path(), "b").prompt();
 }
 
 #[test]

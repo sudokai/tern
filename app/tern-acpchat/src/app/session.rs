@@ -12,7 +12,7 @@ use stencil_acp::{
 
 use super::{
 	App, CLAUDE, Ui,
-	requests::{Pending, Request, SettingOrigin},
+	requests::{Pending, Request},
 };
 use crate::{
 	Start, agy,
@@ -750,20 +750,14 @@ impl App {
 		// `--mode` applies only to the session the chat launches with.
 		let mut mode = self.launch.mode.take();
 		if self.agy()
+			&& matches!(opened, Opened::Reopened)
 			&& let Some(id) = &self.session.id
 		{
-			match opened {
-				Opened::New(_) => {
-					mode = mode.or_else(|| agy::picked_mode(&self.launch.state_dir));
-				},
-				Opened::Reopened => {
-					let saved = agy::chat_settings(&self.launch.state_dir, &id.0);
-					// A launch flag takes the place of the saved value.
-					model = model.or(saved.model);
-					effort = effort.or(saved.thought_level);
-					mode = mode.or(saved.mode);
-				},
-			}
+			let saved = agy::chat_settings(&self.launch.state_dir, &id.0);
+			// A launch flag takes the place of the saved value.
+			model = model.or(saved.model);
+			effort = effort.or(saved.thought_level);
+			mode = mode.or(saved.mode);
 		}
 		if let Some(model) = model {
 			self.apply_model(&model, effort);
@@ -771,7 +765,7 @@ impl App {
 			self.apply_effort(&effort);
 		}
 		if let Some(mode) = mode {
-			self.apply_mode(&mode, SettingOrigin::Automatic);
+			self.apply_mode(&mode);
 		}
 		self.drain_queue(ui);
 	}
@@ -860,7 +854,7 @@ impl App {
 		match model {
 			overlay::ModelChoice::Config(id, value) => {
 				let value = acp::SessionConfigOptionValue::value_id(value);
-				self.change_config(id, value, effort, SettingOrigin::Automatic);
+				self.change_config(id, value, effort);
 			},
 			overlay::ModelChoice::Legacy(model) => self.set_legacy_model(model, effort),
 		}
@@ -882,7 +876,7 @@ impl App {
 
 	/// Switches to `mode` (from `--mode`, `/mode` or what was saved): a session
 	/// mode by id or name, else the mode option's value.
-	pub(super) fn apply_mode(&mut self, mode: &str, origin: SettingOrigin) {
+	pub(super) fn apply_mode(&mut self, mode: &str) {
 		let by_mode = self.session.modes.as_ref().and_then(|m| {
 			m.available_modes
 				.iter()
@@ -895,7 +889,7 @@ impl App {
 				.map(|x| x.id.clone())
 		});
 		if let Some(id) = by_mode {
-			return self.set_mode(id, origin);
+			return self.set_mode(id);
 		}
 		let pick = config_pick(
 			&self.requests.shown_config(&self.transcript.session.config),
@@ -903,11 +897,9 @@ impl App {
 			mode,
 		);
 		match pick {
-			// A pick of the current mode still counts: new chats start in it.
-			Some((_, _, true)) if origin == SettingOrigin::Automatic => {},
-			Some((id, value, _)) => {
-				let value = acp::SessionConfigOptionValue::value_id(value);
-				self.change_config(id, value, None, origin);
+			Some((_, _, true)) => {},
+			Some((id, value, false)) => {
+				self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
 			},
 			None => {
 				self.transcript.notice(
@@ -915,17 +907,6 @@ impl App {
 					stencil_i18n::tr!("app_session.has_no_mode_named", agent = self.name(), mode = mode),
 				);
 			},
-		}
-	}
-
-	/// The agent accepted `mode`: one the user picked is what new Antigravity
-	/// chats start in.
-	pub(super) fn remember_picked_mode(&self, mode: &str, origin: SettingOrigin) {
-		if origin == SettingOrigin::UserPick
-			&& self.agy()
-			&& let Err(err) = agy::save_picked_mode(&self.launch.state_dir, mode)
-		{
-			tracing::warn!(%err, "saving the Antigravity mode failed");
 		}
 	}
 
@@ -998,13 +979,12 @@ impl App {
 	}
 
 	/// `session/set_mode`.
-	pub(super) fn set_mode(&mut self, mode: acp::SessionModeId, origin: SettingOrigin) {
+	pub(super) fn set_mode(&mut self, mode: acp::SessionModeId) {
 		let Some(session) = self.session.id.clone() else {
 			return;
 		};
 		let request = acp::SetSessionModeRequest::new(session, mode.clone());
-		let what = Pending::SetMode { mode, origin };
-		self.request(acp::AGENT_METHOD_NAMES.session_set_mode, &request, what);
+		self.request(acp::AGENT_METHOD_NAMES.session_set_mode, &request, Pending::SetMode(mode));
 	}
 
 	/// `session/set_config_option`.
@@ -1013,16 +993,7 @@ impl App {
 		id: acp::SessionConfigId,
 		value: acp::SessionConfigOptionValue,
 	) {
-		self.change_config(id, value, None, SettingOrigin::Automatic);
-	}
-
-	/// [`Self::set_config`] for a value the user chose just now.
-	pub(super) fn pick_config(
-		&mut self,
-		id: acp::SessionConfigId,
-		value: acp::SessionConfigOptionValue,
-	) {
-		self.change_config(id, value, None, SettingOrigin::UserPick);
+		self.change_config(id, value, None);
 	}
 
 	/// `session/set_config_option`, then thought level `effort` once it is
@@ -1033,7 +1004,6 @@ impl App {
 		id: acp::SessionConfigId,
 		value: acp::SessionConfigOptionValue,
 		effort: Option<acp::SessionConfigValueId>,
-		origin: SettingOrigin,
 	) {
 		let Some(session) = self.session.id.clone() else {
 			return;
@@ -1042,7 +1012,7 @@ impl App {
 		self.request(
 			acp::AGENT_METHOD_NAMES.session_set_config_option,
 			&request,
-			Pending::SetConfig { id, value, effort, origin },
+			Pending::SetConfig { id, value, effort },
 		);
 	}
 }

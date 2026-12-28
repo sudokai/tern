@@ -39,13 +39,8 @@ pub(super) enum Pending {
 	Prompt(Option<String>),
 	/// `authenticate`.
 	Authenticate,
-	/// `session/set_mode` to `mode`.
-	SetMode {
-		/// The mode.
-		mode:   acp::SessionModeId,
-		/// Who chose it.
-		origin: SettingOrigin,
-	},
+	/// `session/set_mode`.
+	SetMode(acp::SessionModeId),
 	/// `session/set_config_option`; once it is answered, thought level
 	/// `effort` (the one asked for along with a model).
 	SetConfig {
@@ -55,8 +50,6 @@ pub(super) enum Pending {
 		value:  acp::SessionConfigOptionValue,
 		/// The thought level's value to set next.
 		effort: Option<acp::SessionConfigValueId>,
-		/// Who chose the value.
-		origin: SettingOrigin,
 	},
 	/// `_session/steering` of the steer out (`Prompts::steering`).
 	Steer,
@@ -76,17 +69,6 @@ pub(super) enum Pending {
 		/// The thought level's value to set next.
 		effort: Option<acp::SessionConfigValueId>,
 	},
-}
-
-/// Who chose the value a setting request carries.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum SettingOrigin {
-	/// The user, just now. A mode chosen this way is what new Antigravity
-	/// chats start in once it is accepted.
-	UserPick,
-	/// Anything that new chats don't follow: a launch flag, a saved setting or
-	/// the model switcher.
-	Automatic,
 }
 
 impl Pending {
@@ -385,7 +367,7 @@ impl Requests {
 			.values()
 			.rev()
 			.find_map(|request| match &request.what {
-				Pending::SetMode { mode, .. } => Some(&*mode.0),
+				Pending::SetMode(mode) => Some(&*mode.0),
 				_ => None,
 			})
 			.or(mode)

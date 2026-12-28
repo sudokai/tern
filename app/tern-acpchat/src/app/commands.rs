@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use stencil_acp::{acp, traffic};
 use tern_sdk::wire;
 
-use super::{App, CLAUDE, LogView, Ui, requests::SettingOrigin};
+use super::{App, CLAUDE, LogView, Ui};
 use crate::{
 	Exit,
 	config::{choices, select_of},
@@ -112,7 +112,7 @@ impl App {
 			"model" if arg.is_empty() => self.open_model(),
 			"model" => self.apply_model(arg, None),
 			"mode" if arg.is_empty() => self.open_mode(),
-			"mode" => self.apply_mode(arg, SettingOrigin::UserPick),
+			"mode" => self.apply_mode(arg),
 			"config" => {
 				if self.transcript.session.config.is_empty() {
 					self.transcript.notice(
@@ -434,7 +434,7 @@ impl App {
 				.requests
 				.shown_mode(self.transcript.session.mode.as_deref());
 			let id = next_mode(modes, current);
-			return self.set_mode(id, SettingOrigin::UserPick);
+			return self.set_mode(id);
 		}
 		self.cycle_option(&acp::SessionConfigOptionCategory::Mode);
 	}
@@ -448,7 +448,7 @@ impl App {
 	fn cycle_option(&mut self, category: &acp::SessionConfigOptionCategory) {
 		let next = next_value(&self.requests.shown_config(&self.transcript.session.config), category);
 		if let Some((id, value)) = next {
-			self.pick_config(id, acp::SessionConfigOptionValue::value_id(value));
+			self.set_config(id, acp::SessionConfigOptionValue::value_id(value));
 		}
 	}
 }

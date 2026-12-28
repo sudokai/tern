@@ -90,18 +90,6 @@ fn chat_file(state_dir: &Path, session: &str) -> Option<PathBuf> {
 	plain.then(|| state_dir.join("agy").join(format!("{session}.json")))
 }
 
-/// The mode the user last picked in any chat, which a new one starts in.
-pub(crate) fn picked_mode(state_dir: &Path) -> Option<String> {
-	let mode = read_saved(&state_dir.join("agy-mode"))?;
-	let mode = mode.trim();
-	(!mode.is_empty()).then(|| mode.to_owned())
-}
-
-/// Saves `mode` for [`picked_mode`].
-pub(crate) fn save_picked_mode(state_dir: &Path, mode: &str) -> io::Result<()> {
-	write_atomic(&state_dir.join("agy-mode"), mode.as_bytes())
-}
-
 /// The text saved at `path`; `None` when there is none or it can't be read.
 fn read_saved(path: &Path) -> Option<String> {
 	match std::fs::read_to_string(path) {

@@ -19,6 +19,13 @@ pub(super) fn legacy_current(models: &legacy::Models) -> &str {
 		.map_or(models.current.as_str(), |m| m.name.as_str())
 }
 
+/// The thought level in `config`, when the agent has one.
+pub(super) fn active_effort(
+	config: &[acp::SessionConfigOption],
+) -> Option<&acp::SessionConfigSelectOption> {
+	select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel).and_then(|(_, s)| current(s))
+}
+
 /// The composer's placeholder: the session's title (italic in smart quotes, as
 /// omp draws it) once named, else the agent's ask hint.
 pub(super) fn placeholder(title: Option<&str>, agent: &str) -> ui::Text {
@@ -39,15 +46,6 @@ impl App {
 			Some((_, s)) => current_name(s),
 			None => self.session.legacy.as_ref().map(legacy_current),
 		}
-	}
-
-	/// The thought level in `config`, when the agent has one.
-	pub(super) fn active_effort<'a>(
-		&self,
-		config: &'a [acp::SessionConfigOption],
-	) -> Option<&'a acp::SessionConfigSelectOption> {
-		select_of(config, &acp::SessionConfigOptionCategory::ThoughtLevel)
-			.and_then(|(_, s)| current(s))
 	}
 
 	/// Uploads what the open subagent looked at. The loop comes back for the
@@ -122,7 +120,7 @@ impl App {
 		});
 		let config = &self.requests.shown_config(&self.transcript.session.config);
 		let model = self.active_model(config).unwrap_or(&self.launch.agent.name);
-		let effort = self.active_effort(config);
+		let effort = active_effort(config);
 		let mode = match self
 			.session
 			.modes
