@@ -1280,7 +1280,10 @@ impl Chat {
 
 	/// The idle chat's dock, with its limits and thought level.
 	fn dock(&self) -> Vec<Node<Msg>> {
-		let config = self.app.requests.shown_config(&self.app.transcript.session.config);
+		let config = self
+			.app
+			.requests
+			.shown_config(&self.app.transcript.session.config);
 		let cx = Dock {
 			composer:    &self.app.draft.composer,
 			placeholder: "".into(),
@@ -2206,6 +2209,65 @@ fn a_forked_antigravity_chat_starts_with_its_sources_settings() {
 	assert_eq!(chat.settings(1), ["mode=plan"]);
 }
 
+#[test]
+fn an_antigravity_mode_confirmed_while_another_chat_opens_is_kept() {
+	for loads in [false, true] {
+		let state = tempfile::tempdir().expect("state");
+		let state = state.path();
+		let mut chat = Agy::new(state, "a");
+		chat.chat.app.local(&mut chat.chat.ui, "mode", "auto");
+		let mode = chat.next();
+		chat.chat.app.reopen(acp::SessionId::new("b"));
+		let load = chat.next();
+		chat.respond(&mode, Ok(json!({})));
+		if loads {
+			chat.respond(&load, Ok(json!({})));
+		} else {
+			chat.respond(&load, Err(refusal()));
+			// Back on `a`, still in `auto`: Alt+M goes on from there.
+			assert_eq!(Agy::resume(state, "a").settings(1), ["mode=auto"]);
+			chat.chat.app.cycle_mode();
+			assert_eq!(chat.settings(1), ["mode=plan"]);
+			continue;
+		}
+		assert_eq!(Agy::resume(state, "a").settings(1), ["mode=auto"]);
+	}
+}
+
+#[test]
+fn a_confirmed_antigravity_mode_is_saved_while_the_model_is_unanswered() {
+	let state = tempfile::tempdir().expect("state");
+	let state = state.path();
+	let mut chat = Agy::new(state, "a");
+	chat.chat.app.local(&mut chat.chat.ui, "model", "m2");
+	chat.next();
+	chat.command("mode", "auto");
+	assert_eq!(Agy::resume(state, "a").settings(1), ["mode=auto"]);
+}
+
+#[test]
+fn a_rewound_antigravity_chat_does_not_get_back_a_mode_the_user_left() {
+	for answered in [true, false] {
+		let state = tempfile::tempdir().expect("state");
+		let mut chat = Agy::new(state.path(), "a");
+		chat.command("mode", "auto");
+		chat.prompt();
+		// A model change still unanswered, then back to `default`.
+		chat.chat.app.local(&mut chat.chat.ui, "model", "m2");
+		chat.next();
+		chat.chat.app.local(&mut chat.chat.ui, "mode", "default");
+		let mode = chat.next();
+		if answered {
+			chat.respond(&mode, Ok(json!({})));
+		}
+		chat.edit_prompt(0);
+		chat.open("a2");
+		// The new session is already in `default`; only the model is left.
+		assert_eq!(chat.settings(1), ["model=m2"], "answered: {answered}");
+		chat.prompt();
+	}
+}
+
 fn refusal() -> RpcError {
 	RpcError { code: -32603, message: "no".to_owned(), data: None }
 }
@@ -2302,12 +2364,11 @@ fn a_restart_halfway_through_a_restore_loses_no_setting() {
 	let _mode = halfway.next();
 	// Along with the model, the agent reports the defaults the restore is
 	// still replacing.
-	let option = |name: &str, value: &str| {
-		json!({"id": name, "name": name, "category": name, "type": "select",
-			"currentValue": value, "options": [{"value": value, "name": value}]})
-	};
-	let options =
-		[option("model", "m2"), option("thought_level", "high"), option("mode", "default")];
+	let options = [
+		select("model", &["m2", "m1", "m3"]),
+		select("thought_level", &["high", "low"]),
+		select("mode", &["default", "auto", "plan"]),
+	];
 	halfway.report("a", json!({"sessionUpdate": "config_option_update", "configOptions": options}));
 	halfway.respond(&model, Ok(json!({})));
 

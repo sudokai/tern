@@ -117,6 +117,10 @@ impl App {
 			Pending::New(keep, renewal, from) => {
 				match serde_json::from_value::<acp::NewSessionResponse>(result) {
 					Ok(r) => {
+						// Taken before the old conversation is replaced.
+						if let Some(from) = &from {
+							self.copy_settings(&from.0, &r.session_id);
+						}
 						if self.session.id.is_some() {
 							// Only replace the old conversation once the agent accepts
 							// the switch. A rejected /new leaves it usable.
@@ -138,8 +142,7 @@ impl App {
 						if let Some(place) = renewal {
 							self.renewed(&r.session_id, place);
 						}
-						let opened = if let Some(from) = from {
-							self.copy_settings(&from.0, &r.session_id);
+						let opened = if from.is_some() {
 							Opened::Reopened
 						} else if self.agy() && (self.session.started || self.launch.model.is_none()) {
 							Opened::New(
@@ -223,7 +226,7 @@ impl App {
 			},
 			Pending::SetMode { mode, origin } => {
 				self.remember_picked_mode(&mode.0, origin);
-				self.transcript.session.mode = Some(mode.0.to_string());
+				self.open_chat_mut().mode = Some(mode.0.to_string());
 				if let Some(modes) = &mut self.session.modes {
 					modes.current_mode_id = mode;
 				}
@@ -235,12 +238,12 @@ impl App {
 				match serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
 					// The agent's own values, which can differ from the one asked
 					// for.
-					Ok(reply) => self.transcript.session.config = reply.config_options,
+					Ok(reply) => self.open_chat_mut().config = reply.config_options,
 					// It agreed without saying what it has now.
-					Err(_) => set_value(&mut self.transcript.session.config, &id, &value),
+					Err(_) => set_value(&mut self.open_chat_mut().config, &id, &value),
 				}
 				let mode = acp::SessionConfigOptionCategory::Mode;
-				if let Some((option, select)) = select_of(&self.transcript.session.config, &mode)
+				if let Some((option, select)) = select_of(&self.open_chat().config, &mode)
 					&& option.id == id
 				{
 					self.remember_picked_mode(&select.current_value.0, origin);
@@ -283,7 +286,7 @@ impl App {
 
 	/// A change of setting was accepted, refused or withdrawn.
 	fn setting_answered(&mut self, ui: &mut Ui) {
-		self.save_settled_settings();
+		self.save_confirmed_settings();
 		self.drain_queue(ui);
 	}
 

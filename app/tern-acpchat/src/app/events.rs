@@ -137,7 +137,7 @@ impl App {
 				if matches!(effect, transcript::Effect::Mode | transcript::Effect::Config)
 					&& self.session.id.as_ref() == Some(&note.session_id)
 				{
-					self.save_settled_settings();
+					self.save_confirmed_settings();
 				}
 				if effect == transcript::Effect::Commands {
 					self.draft.completion.commands_changed();

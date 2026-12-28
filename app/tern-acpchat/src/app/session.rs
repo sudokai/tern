@@ -180,6 +180,29 @@ pub(super) fn saved_model(
 	(old.id != legacy?.current).then(|| (overlay::ModelChoice::Legacy(old.id.clone()), None))
 }
 
+/// Writes into `settings` each value `config` has (`mode` serves a chat
+/// without a mode option), except those `skip` picks.
+fn put_settings(
+	settings: &mut agy::ChatSettings,
+	config: &[acp::SessionConfigOption],
+	mode: Option<&str>,
+	skip: impl Fn(&acp::SessionConfigOptionCategory) -> bool,
+) {
+	use acp::SessionConfigOptionCategory::{Mode, Model, ThoughtLevel};
+	for (category, saved) in [
+		(Mode, &mut settings.mode),
+		(Model, &mut settings.model),
+		(ThoughtLevel, &mut settings.thought_level),
+	] {
+		let value = select_of(config, &category)
+			.map(|(_, select)| select.current_value.0.to_string())
+			.or_else(|| mode.filter(|_| category == Mode).map(str::to_owned));
+		if value.is_some() && !skip(&category) {
+			*saved = value;
+		}
+	}
+}
+
 /// The legacy model matching `model` by id, else by name
 /// (case-insensitively).
 pub(super) fn legacy_find<'a>(
@@ -804,7 +827,7 @@ impl App {
 	/// else by name (case-insensitively).
 	pub(super) fn apply_effort(&mut self, effort: &str) {
 		let pick = config_pick(
-			&self.requests.shown_config(&self.transcript.session.config),
+			&self.requests.shown_config(&self.open_chat().config),
 			&acp::SessionConfigOptionCategory::ThoughtLevel,
 			effort,
 		);
@@ -906,40 +929,70 @@ impl App {
 		}
 	}
 
-	/// Saves the open Antigravity chat's settings, as the agent has them, for
-	/// when it is reopened. Not while a change is unanswered or a session is
-	/// opening: those values are about to be replaced.
-	pub(super) fn save_settled_settings(&self) {
-		use acp::SessionConfigOptionCategory::{Mode, Model, ThoughtLevel};
+	/// The open chat's session state as the agent has it. While another chat
+	/// loads, the transcript holds that one's replay and this one is set
+	/// aside.
+	pub(super) fn open_chat(&self) -> &crate::transcript::Session {
+		self
+			.session
+			.kept
+			.as_ref()
+			.map_or(&self.transcript.session, |kept| &kept.session)
+	}
+
+	/// [`Self::open_chat`], to write to.
+	pub(super) fn open_chat_mut(&mut self) -> &mut crate::transcript::Session {
+		self
+			.session
+			.kept
+			.as_mut()
+			.map_or(&mut self.transcript.session, |kept| &mut kept.session)
+	}
+
+	/// Saves what the agent has confirmed for the open Antigravity chat, for
+	/// when it is reopened. A setting with a change still unanswered keeps its
+	/// saved value: what the agent has now may be a default about to be
+	/// replaced.
+	pub(super) fn save_confirmed_settings(&self) {
 		let Some(session) = self.session.id.as_ref().filter(|_| self.agy()) else {
 			return;
 		};
-		if self.settling() || self.session.opening.is_some() {
-			return;
-		}
-		let current = |category| {
-			select_of(&self.transcript.session.config, &category)
-				.map(|(_, select)| select.current_value.0.to_string())
-		};
-		let settings = agy::ChatSettings {
-			mode:          current(Mode).or_else(|| self.transcript.session.mode.clone()),
-			model:         current(Model),
-			thought_level: current(ThoughtLevel),
-		};
+		let chat = self.open_chat();
+		let mut settings = agy::chat_settings(&self.launch.state_dir, &session.0);
+		put_settings(&mut settings, &chat.config, chat.mode.as_deref(), |category| {
+			self
+				.requests
+				.in_flight(|p| p.changes(category, &chat.config))
+		});
 		if let Err(err) = agy::save_chat_settings(&self.launch.state_dir, &session.0, &settings) {
 			tracing::warn!(%err, "saving the Antigravity chat's settings failed");
 		}
 	}
 
 	/// Session `to` goes on from session `from`, as a fork or a rewind: it
-	/// starts with that chat's settings.
+	/// starts with what `from` shows if that is the open chat, else with what
+	/// was saved for it.
 	pub(super) fn copy_settings(&self, from: &str, to: &acp::SessionId) {
 		if !self.agy() {
 			return;
 		}
 		let state_dir = &self.launch.state_dir;
-		let saved = agy::chat_settings(state_dir, from);
-		if let Err(err) = agy::save_chat_settings(state_dir, &to.0, &saved) {
+		let mut settings = agy::chat_settings(state_dir, from);
+		if self
+			.session
+			.id
+			.as_ref()
+			.is_some_and(|open| &*open.0 == from)
+		{
+			let chat = self.open_chat();
+			let config = self.requests.shown_config(&chat.config);
+			let mode = self.requests.shown_mode(chat.mode.as_deref());
+			put_settings(&mut settings, &config, mode, |_| false);
+			if let Some(effort) = self.requests.deferred_effort() {
+				settings.thought_level = Some(effort.0.to_string());
+			}
+		}
+		if let Err(err) = agy::save_chat_settings(state_dir, &to.0, &settings) {
 			tracing::warn!(%err, "copying the Antigravity chat's settings failed");
 		}
 	}

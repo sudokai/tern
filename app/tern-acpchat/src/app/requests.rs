@@ -94,6 +94,34 @@ impl Pending {
 	pub(super) const fn is_setting(&self) -> bool {
 		matches!(self, Self::SetMode { .. } | Self::SetConfig { .. } | Self::SetLegacyModel { .. })
 	}
+
+	/// The thought level asked for with a model: it goes out once the model
+	/// is set.
+	pub(super) const fn deferred_effort(&self) -> Option<&acp::SessionConfigValueId> {
+		match self {
+			Self::SetConfig { effort, .. } | Self::SetLegacyModel { effort, .. } => effort.as_ref(),
+			_ => None,
+		}
+	}
+
+	/// Whether this request, or the one following its answer, changes the
+	/// setting of `category`. `config` tells which option a request names.
+	pub(super) fn changes(
+		&self,
+		category: &acp::SessionConfigOptionCategory,
+		config: &[acp::SessionConfigOption],
+	) -> bool {
+		use acp::SessionConfigOptionCategory::{Mode, Model, ThoughtLevel};
+		let now = match self {
+			Self::SetMode { .. } => *category == Mode,
+			Self::SetConfig { id, .. } => config
+				.iter()
+				.any(|o| o.id == *id && o.category.as_ref() == Some(category)),
+			Self::SetLegacyModel { .. } => *category == Model,
+			_ => false,
+		};
+		now || (*category == ThoughtLevel && self.deferred_effort().is_some())
+	}
 }
 
 /// An outstanding request, kept whole so a sign-in can send it again.
@@ -361,6 +389,15 @@ impl Requests {
 				_ => None,
 			})
 			.or(mode)
+	}
+
+	/// The thought level still waiting for its model, the latest asked for.
+	pub(super) fn deferred_effort(&self) -> Option<&acp::SessionConfigValueId> {
+		self
+			.pending
+			.values()
+			.rev()
+			.find_map(|request| request.what.deferred_effort())
 	}
 
 	/// Whether one of our requests in flight is one `picks` chooses.
