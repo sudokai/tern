@@ -15,7 +15,7 @@ use super::{
 	sign_in::{AuthNeed, auth_need, merge_methods},
 };
 use crate::{
-	config::set_value,
+	config::{select_of, set_value},
 	model::{CardAction, Tone},
 	osc,
 	overlay::Feed,
@@ -224,7 +224,8 @@ impl App {
 				self.overlays.close(auth::KEY);
 				self.signed_in(ui);
 			},
-			Pending::SetMode(mode) => {
+			Pending::SetMode { mode, origin } => {
+				self.remember_picked_mode(&mode.0, origin);
 				self.open_chat_mut().mode = Some(mode.0.to_string());
 				if let Some(modes) = &mut self.session.modes {
 					modes.current_mode_id = mode;
@@ -233,13 +234,19 @@ impl App {
 			},
 			// A prompt held for the model goes once its thinking level, sent
 			// now, is answered too.
-			Pending::SetConfig { id, value, effort } => {
+			Pending::SetConfig { id, value, effort, origin } => {
 				match serde_json::from_value::<acp::SetSessionConfigOptionResponse>(result) {
 					// The agent's own values, which can differ from the one asked
 					// for.
 					Ok(reply) => self.open_chat_mut().config = reply.config_options,
 					// It agreed without saying what it has now.
 					Err(_) => set_value(&mut self.open_chat_mut().config, &id, &value),
+				}
+				let mode = acp::SessionConfigOptionCategory::Mode;
+				if let Some((option, select)) = select_of(&self.open_chat().config, &mode)
+					&& option.id == id
+				{
+					self.remember_picked_mode(&select.current_value.0, origin);
 				}
 				if let Some(effort) = effort {
 					self.apply_effort(&effort.0);

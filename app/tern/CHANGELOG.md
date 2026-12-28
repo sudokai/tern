@@ -17,7 +17,7 @@ versions (`src/changelog.rs`).
 
 #### omp & agent chats
 
-- Antigravity: a reopened chat forgot its mode, model and thinking level
+- Antigravity: chats forgot their mode, model and thinking level on restart; new chats now start in your last mode in every folder, even `Auto`, which approves edits and safe commands
 - Agent chats: a refused model, thinking level or mode change stayed on screen as if it had worked
 - Agent chats: `--effort` given with `--model` could be turned down though the new model offers that level
 

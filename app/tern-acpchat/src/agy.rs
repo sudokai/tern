@@ -91,6 +91,25 @@ fn chat_file(state_dir: &Path, session: &str) -> Option<PathBuf> {
 	plain.then(|| state_dir.join("agy").join(format!("{session}.json")))
 }
 
+/// The mode the user last picked in any chat, which a new one starts in.
+pub(crate) fn picked_mode(state_dir: &Path) -> Option<String> {
+	let path = state_dir.join("agy-mode");
+	let text = std::fs::read_to_string(&path)
+		.inspect_err(|err| {
+			if err.kind() != io::ErrorKind::NotFound {
+				tracing::warn!(path = %path.display(), %err, "reading the saved Antigravity mode failed");
+			}
+		})
+		.ok()?;
+	let mode = text.trim();
+	(!mode.is_empty()).then(|| mode.to_owned())
+}
+
+/// Saves `mode` for [`picked_mode`].
+pub(crate) fn save_picked_mode(state_dir: &Path, mode: &str) -> io::Result<()> {
+	write_atomic(&state_dir.join("agy-mode"), mode.as_bytes())
+}
+
 /// One batch of new records and the child's current state (`Pending` if
 /// unavailable).
 pub struct Update {
